@@ -1,11 +1,13 @@
 import './style.css';
 import {
   buildMeasures, DEFAULT_SETTINGS, DURATIONS, handOf, measureTicks, pitchName, quantize,
-  KEY_NAMES, writtenNotes, type Note, type RawNote, type Settings,
+  KEY_NAMES, writtenNotes, type Grid, type Note, type RawNote, type Settings,
 } from './score';
 import { layoutSystems, renderSystems, type HitTarget } from './render';
-import { loadSamples, Playback, preview, samplesReady, unlock } from './player';
-import { estimateBpm } from './tempo';
+import { audio, loadSamples, Playback, preview, samplesReady, setSessionType, unlock } from './player';
+import { Metronome } from './metronome';
+import { LiveRecorder } from './live';
+import { estimateBpm, metronomeGrid, withoutClicks } from './tempo';
 import { toMusicXml } from './musicxml';
 import { applyStatic, keyLabel, lang, setLang, t } from './i18n';
 
@@ -15,6 +17,7 @@ interface Project {
   raw: RawNote[];
   notes: Note[];
   settings: Settings;
+  grid?: Grid; // beat grid from the metronome, when recorded with it
 }
 
 const STORAGE_KEY = 'piano-notes-project-v1';
@@ -33,11 +36,12 @@ const scoreEl = $('score');
 let statusArgs: Parameters<typeof setStatus> = [null];
 
 /** Show a status line. Text is a function so it can be redrawn in another language. */
-function setStatus(text: (() => string) | null, progress?: number, error = false) {
-  statusArgs = [text, progress, error];
+function setStatus(text: (() => string) | null, progress?: number, error = false, big = false) {
+  statusArgs = [text, progress, error, big];
   const box = $('status');
   box.hidden = text === null;
   box.classList.toggle('error', error);
+  $('status-text').classList.toggle('count-in', big);
   $('status-text').textContent = text ? text() : '';
   $('progress').hidden = progress === undefined;
   if (progress !== undefined) $('progress-bar').style.width = `${Math.round(progress * 100)}%`;
@@ -109,6 +113,19 @@ function updateSplitLabel() {
 
 // ---------------------------------------------------------------- transcription
 
+/** Replace the current piece with freshly transcribed notes. */
+function finish(raw: RawNote[], settings: Settings, grid?: Grid) {
+  stopPlayback();
+  project = { raw, settings, notes: quantize(raw, settings, grid), grid };
+  selected = null;
+  undoStack = [];
+  redoStack = [];
+  setStatus(() => t('stDone', { count: raw.length, bpm: settings.bpm }));
+  syncSettingsForm();
+  render();
+  $('score-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 async function handleAudio(file: Blob, name: string) {
   const btns = [$<HTMLButtonElement>('record'), $<HTMLInputElement>('file')];
   btns.forEach((b) => (b.disabled = true));
@@ -117,13 +134,13 @@ async function handleAudio(file: Blob, name: string) {
     const tr = await import('./transcribe');
     await tr.loadModel();
     setStatus(() => t('stReading'), 0);
-    const audio = await tr.decodeAudio(file);
-    if (audio.duration > 600 && !confirm(t('tooLong'))) {
+    const audioBuf = await tr.decodeAudio(file);
+    if (audioBuf.duration > 600 && !confirm(t('tooLong'))) {
       setStatus(null);
       return;
     }
     const t0 = performance.now();
-    const raw = await tr.transcribe(audio, (f) => {
+    const raw = await tr.transcribe(audioBuf, (f) => {
       const secs = (performance.now() - t0) / 1000;
       const left = f > 0.05 ? Math.round((secs / f) * (1 - f)) : null;
       setStatus(() => t('stListening', { pct: Math.round(f * 100) }) + (left !== null ? t('stTimeLeft', { secs: left }) : ''), f);
@@ -133,23 +150,14 @@ async function handleAudio(file: Blob, name: string) {
       return;
     }
     const prev = project?.settings ?? DEFAULT_SETTINGS;
-    const settings: Settings = {
+    finish(raw, {
       ...DEFAULT_SETTINGS,
       split: prev.split,
       beats: prev.beats,
       beatType: prev.beatType,
       title: name.replace(/\.[^.]+$/, ''),
       bpm: estimateBpm(raw) ?? DEFAULT_SETTINGS.bpm,
-    };
-    stopPlayback();
-    project = { raw, settings, notes: quantize(raw, settings) };
-    selected = null;
-    undoStack = [];
-    redoStack = [];
-    setStatus(() => t('stDone', { count: raw.length, bpm: settings.bpm }));
-    syncSettingsForm();
-    render();
-    $('score-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
   } catch (err) {
     console.error(err);
     setStatus(() => t('stError', { msg: (err as Error).message || String(err) }), undefined, true);
@@ -165,46 +173,235 @@ $<HTMLInputElement>('file').addEventListener('change', (e) => {
   if (f) void handleAudio(f, f.name);
 });
 
-// recording from the microphone, then the same path as an uploaded file
-let recorder: MediaRecorder | null = null;
+// ---------------------------------------------------------------- metronome
+
+interface MetroSettings {
+  bpm: number;
+  beats: number;
+  beatType: number;
+  volume: number;
+}
+
+const METRO_KEY = 'piano-notes-metronome';
+
+function metroSettings(): MetroSettings {
+  const bpm = Math.max(30, Math.min(240, Math.round(Number($<HTMLInputElement>('metro-bpm').value)) || 80));
+  const [beats, beatType] = $<HTMLSelectElement>('metro-time').value.split('/').map(Number);
+  return { bpm, beats, beatType, volume: Number($<HTMLInputElement>('metro-vol').value) / 100 };
+}
+
+function loadMetroSettings() {
+  try {
+    const m = JSON.parse(localStorage.getItem(METRO_KEY) ?? 'null') as (MetroSettings & { rec: boolean }) | null;
+    if (!m) return;
+    $<HTMLInputElement>('metro-bpm').value = String(m.bpm);
+    $<HTMLSelectElement>('metro-time').value = `${m.beats}/${m.beatType}`;
+    $<HTMLInputElement>('metro-vol').value = String(Math.round(m.volume * 100));
+    $<HTMLInputElement>('metro-rec').checked = m.rec;
+  } catch {
+    /* ignore bad saved settings */
+  }
+}
+
+function drawBeatDots() {
+  const n = metroSettings().beats;
+  $('beat-dots').innerHTML = Array.from({ length: n }, (_, i) => `<i class="${i === 0 ? 'accent' : ''}"></i>`).join('');
+}
+
+function lightBeat(inBar: number | null) {
+  $('beat-dots').querySelectorAll('i').forEach((d, i) => d.classList.toggle('on', i === inBar));
+}
+
+let practiceMetro: Metronome | null = null;
+
+function updateMetroButton() {
+  $('metro-toggle').textContent = t(practiceMetro ? 'metroStop' : 'metroStart');
+}
+
+function stopPracticeMetro() {
+  practiceMetro?.stop();
+  practiceMetro = null;
+  lightBeat(null);
+  updateMetroButton();
+}
+
+function startPracticeMetro() {
+  stopPlayback();
+  unlock();
+  practiceMetro = new Metronome({ ...metroSettings(), onBeat: (_, inBar) => lightBeat(inBar) });
+  practiceMetro.start();
+  updateMetroButton();
+}
+
+$('metro-toggle').addEventListener('click', () => (practiceMetro ? stopPracticeMetro() : startPracticeMetro()));
+
+for (const id of ['metro-bpm', 'metro-time', 'metro-vol', 'metro-rec']) {
+  $(id).addEventListener('change', () => {
+    localStorage.setItem(METRO_KEY, JSON.stringify({ ...metroSettings(), rec: $<HTMLInputElement>('metro-rec').checked }));
+    drawBeatDots();
+    if (practiceMetro) startPracticeMetro(); // pick up the new tempo / bar / volume
+  });
+}
+
+// ---------------------------------------------------------------- live recording
+
+let live: LiveRecorder | null = null;
+let liveMetro: Metronome | null = null;
+let liveBusy = false; // preparing or writing the final version
 let recTimer = 0;
-$('record').addEventListener('click', async () => {
+
+/** Where the metronome's beats fall in the recording, fitted to what she played. */
+function liveGrid(raw: RawNote[], seconds: number): { grid: Grid; clicks: number[] } | undefined {
+  if (!live || !liveMetro || live.startTime < 0) return undefined;
+  const m = metroSettings();
+  const ac = audio();
+  const first = liveMetro.firstClick - live.startTime; // first click, in recording time
+  const guess = (ac.outputLatency || 0) + (ac.baseLatency || 0) + 0.02;
+  const { beats, latency } = metronomeGrid(raw, first, 60 / m.bpm, guess, seconds);
+  const clicks: number[] = [];
+  for (let k = 0; first + k * liveMetro.period < seconds; k++) clicks.push(first + latency + k * liveMetro.period);
+  // bar 1 starts right after the one-bar count-in
+  return { grid: { beats, origin: first + latency + liveMetro.perBar * liveMetro.period }, clicks };
+}
+
+function showLive(raw: RawNote[]) {
+  if (!project || !live) return;
+  const g = liveGrid(raw, live.seconds);
+  const clean = g ? withoutClicks(raw, g.clicks) : raw;
+  if (!g && clean.length >= 8) project.settings.bpm = estimateBpm(clean) ?? project.settings.bpm;
+  project.raw = clean;
+  project.notes = quantize(clean, project.settings, g?.grid);
+  render();
+  scoreEl.scrollIntoView({ block: 'end', behavior: 'smooth' });
+}
+
+function setRecordButton(recording: boolean) {
   const btn = $('record');
-  if (recorder) {
-    recorder.stop();
+  btn.classList.toggle('recording', recording);
+  clearInterval(recTimer);
+  if (!recording) {
+    btn.textContent = t('record');
     return;
   }
+  const started = Date.now();
+  const tick = () => {
+    const sec = Math.floor((Date.now() - started) / 1000);
+    btn.textContent = t('stopRecording', { time: `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` });
+  };
+  tick();
+  recTimer = window.setInterval(tick, 500);
+}
+
+function setInputsLocked(locked: boolean) {
+  $<HTMLInputElement>('file').disabled = locked;
+  $<HTMLButtonElement>('play').disabled = locked;
+  $<HTMLButtonElement>('metro-toggle').disabled = locked;
+}
+
+async function startLive() {
+  stopPlayback();
+  stopPracticeMetro();
+  liveBusy = true;
+  setInputsLocked(true);
+  $<HTMLButtonElement>('record').disabled = true;
   try {
+    unlock();
+    setSessionType('play-and-record');
+    setStatus(() => t('stPreparing'));
+    const tr = await import('./transcribe');
+    await tr.loadModel();
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
-    const chunks: Blob[] = [];
-    recorder = new MediaRecorder(stream);
-    recorder.ondataavailable = (e) => chunks.push(e.data);
-    recorder.onstop = () => {
-      stream.getTracks().forEach((t) => t.stop());
-      clearInterval(recTimer);
-      btn.classList.remove('recording');
-      btn.textContent = t('record');
-      const blob = new Blob(chunks, { type: recorder?.mimeType || 'audio/webm' });
-      recorder = null;
-      void handleAudio(blob, t('recordingName'));
+    const m = metroSettings();
+    const useMetro = $<HTMLInputElement>('metro-rec').checked;
+    const prev = project?.settings ?? DEFAULT_SETTINGS;
+    selected = null;
+    undoStack = [];
+    redoStack = [];
+    project = {
+      raw: [],
+      notes: [],
+      settings: { ...DEFAULT_SETTINGS, split: prev.split, title: t('liveTitle'), bpm: m.bpm, beats: m.beats, beatType: m.beatType },
     };
-    recorder.start();
-    const started = Date.now();
-    btn.classList.add('recording');
-    const tick = () => {
-      const s = Math.floor((Date.now() - started) / 1000);
-      btn.textContent = t('stopRecording', { time: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` });
-    };
-    tick();
-    recTimer = window.setInterval(tick, 500);
-    setStatus(() => t('stRecording'));
+    syncSettingsForm();
+    render();
+    live = new LiveRecorder(stream, showLive);
+    await live.start();
+    if (useMetro) {
+      liveMetro = new Metronome({
+        ...m,
+        onBeat: (k, inBar) => {
+          lightBeat(inBar);
+          const perBar = liveMetro?.perBar ?? m.beats;
+          if (k < perBar) setStatus(() => t('getReady', { n: perBar - k }), undefined, false, true);
+          else if (k === perBar) setStatus(() => t('stLive'));
+        },
+      });
+      liveMetro.start(audio().currentTime + 0.3);
+    } else {
+      setStatus(() => t('stLive'));
+    }
+    setRecordButton(true);
   } catch (err) {
-    recorder = null;
-    setStatus(() => t('stMicError'), undefined, true);
     console.error(err);
+    live?.stop();
+    live = null;
+    liveMetro?.stop();
+    liveMetro = null;
+    setSessionType('playback');
+    setStatus(() => t('stMicError'), undefined, true);
+    setInputsLocked(false);
+  } finally {
+    liveBusy = false;
+    $<HTMLButtonElement>('record').disabled = false;
   }
+}
+
+async function stopLive() {
+  if (!live || !project) return;
+  const rec = live;
+  liveBusy = true;
+  setRecordButton(false);
+  $<HTMLButtonElement>('record').disabled = true;
+  liveMetro?.stop();
+  lightBeat(null);
+  const pcm = rec.stop();
+  setSessionType('playback');
+  try {
+    setStatus(() => t('stFinal', { pct: 0 }), 0);
+    const tr = await import('./transcribe');
+    const all = await tr.transcribePcm(tr.resample(pcm, rec.rate), (f) =>
+      setStatus(() => t('stFinal', { pct: Math.round(f * 100) }), f),
+    );
+    const g = liveGrid(all, pcm.length / rec.rate);
+    const raw = g ? withoutClicks(all, g.clicks) : all;
+    const settings = project.settings;
+    live = null;
+    liveMetro = null;
+    if (raw.length === 0) {
+      project = null;
+      render();
+      setStatus(() => t('stNoNotes'), undefined, true);
+      return;
+    }
+    if (!g) settings.bpm = estimateBpm(raw) ?? settings.bpm;
+    finish(raw, settings, g?.grid);
+  } catch (err) {
+    console.error(err);
+    setStatus(() => t('stError', { msg: (err as Error).message || String(err) }), undefined, true);
+  } finally {
+    live = null;
+    liveMetro = null;
+    liveBusy = false;
+    setInputsLocked(false);
+    $<HTMLButtonElement>('record').disabled = false;
+  }
+}
+
+$('record').addEventListener('click', () => {
+  if (liveBusy) return;
+  void (live ? stopLive() : startLive());
 });
 
 // ---------------------------------------------------------------- settings
@@ -221,7 +418,7 @@ function onSetting(id: string, ev: string, apply: (s: Settings, v: string) => bo
       syncSettingsForm();
       return;
     }
-    project.notes = quantize(project.raw, project.settings);
+    project.notes = quantize(project.raw, project.settings, project.grid);
     undoStack = [];
     redoStack = [];
     selected = null;
@@ -234,6 +431,7 @@ onSetting('bpm', 'change', (s, v) => {
   const n = Math.round(Number(v));
   if (!(n >= 30 && n <= 240)) return;
   s.bpm = n;
+  if (project) project.grid = undefined; // a new tempo replaces the metronome's grid
   return true;
 });
 onSetting('time', 'change', (s, v) => {
@@ -404,6 +602,7 @@ document.querySelectorAll<HTMLButtonElement>('#editor [data-act]').forEach((b) =
 $('ed-close').addEventListener('click', () => select(null));
 
 scoreEl.addEventListener('click', (e) => {
+  if (live) return; // the notes are still being written
   const svg = scoreEl.querySelector('svg');
   if (!svg || !hits.length) return;
   const r = svg.getBoundingClientRect();
@@ -423,6 +622,7 @@ scoreEl.addEventListener('click', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
+  if (live) return;
   const tag = (e.target as HTMLElement).tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
   const mod = e.ctrlKey || e.metaKey;
@@ -498,9 +698,14 @@ function startPlayback(fromTick: number) {
   const speed = Number($<HTMLInputElement>('speed').value) / 100;
   const notes = writtenNotes(project.notes, s.split).filter((n) => hands === 'both' || handOf(n, s.split) === hands);
   let lastKey = '';
+  stopPracticeMetro();
+  const withClicks = $<HTMLInputElement>('play-click').checked;
   playback = new Playback(notes, {
     secondsPerTick: 60 / s.bpm / 4 / speed,
     fromTick,
+    clicks: withClicks
+      ? { every: 16 / s.beatType, perBar: s.beats, offset: s.shift, volume: metroSettings().volume }
+      : undefined,
     onFrame: (ids) => {
       const key = [...ids].join(',');
       if (key !== lastKey) {
@@ -574,6 +779,7 @@ $('speed').addEventListener('input', () => {
   restartIfPlaying();
 });
 $('hands').addEventListener('change', restartIfPlaying);
+$('play-click').addEventListener('change', restartIfPlaying);
 
 // ---------------------------------------------------------------- export
 
@@ -637,7 +843,8 @@ function applyLanguage() {
   updatePlayButton();
   applyStatic();
   fillKeyMenu();
-  if (!recorder) $('record').textContent = t('record');
+  if (!live) $('record').textContent = t('record');
+  updateMetroButton();
   setStatus(...statusArgs);
   syncSettingsForm();
   render();
@@ -649,5 +856,7 @@ $('lang').addEventListener('click', () => {
 });
 
 load();
+loadMetroSettings();
+drawBeatDots();
 applyLanguage();
 lastWidth = scoreEl.clientWidth;

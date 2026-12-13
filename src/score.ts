@@ -61,13 +61,19 @@ function niceDuration(d: number, grid: number): number {
   return best;
 }
 
+/** A known beat grid (from the metronome): quarter-beat times, and where bar 1 starts. */
+export interface Grid {
+  beats: number[];
+  origin: number; // seconds: the downbeat of bar 1
+}
+
 /**
- * Snap raw notes to the tick grid, following the player's beat (which may
- * speed up or slow down) rather than a fixed clock. The first note lands on tick 0.
+ * Snap raw notes to the tick grid. Without a metronome grid, follow the player's
+ * beat (which may speed up or slow down) and put the first note on tick 0.
  */
-export function quantize(raw: RawNote[], s: Settings): Note[] {
+export function quantize(raw: RawNote[], s: Settings, grid?: Grid): Note[] {
   if (raw.length === 0) return [];
-  const beats = trackBeats(raw, s.bpm);
+  const beats = grid?.beats ?? trackBeats(raw, s.bpm);
   const g = s.grid;
   const snapped = [...raw]
     .sort((a, b) => a.start - b.start)
@@ -77,7 +83,13 @@ export function quantize(raw: RawNote[], s: Settings): Note[] {
       const start = Math.round(p0 / g) * g;
       return { pitch: r.pitch, start, dur: niceDuration(p1 - p0, g) };
     });
-  const origin = Math.min(...snapped.map((n) => n.start));
+  const first = Math.min(...snapped.map((n) => n.start));
+  let origin = first;
+  if (grid) {
+    // bar lines follow the metronome; step back whole bars if she started early
+    origin = Math.round(beatPosition(beats, grid.origin) * 4);
+    while (first < origin) origin -= measureTicks(s);
+  }
   const seen = new Set<string>();
   const out: Note[] = [];
   let id = 1;

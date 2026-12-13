@@ -112,3 +112,53 @@ export function beatPosition(beats: number[], t: number): number {
   }
   return lo + (t - beats[lo]) / (beats[lo + 1] - beats[lo]);
 }
+
+/**
+ * Beat grid for a recording made with the metronome. The tempo is known exactly;
+ * only the delay between a click and when her playing of it shows up in the
+ * recording (speaker + mic + reaction) is unknown, and devices differ a lot
+ * (Bluetooth speakers add a few hundred ms). Search a wide range of delays and
+ * score each by how well the notes sit on the beat hierarchy: landing on
+ * sixteenths, more so on eighths, more so on beats. A grid shifted by a sixteenth
+ * fits the sixteenths just as well but puts the beat notes off the beat, so it loses.
+ * `firstBeat` is the first click in recording time; returns quarter-note beat times.
+ */
+export function metronomeGrid(
+  notes: RawNote[],
+  firstBeat: number,
+  quarter: number,
+  guess: number,
+  duration: number,
+): { beats: number[]; latency: number } {
+  const sixteenth = quarter / 4;
+  const onsets = notes.filter((n) => n.start > firstBeat - quarter);
+  let latency = guess;
+  if (onsets.length >= 3) {
+    const dist = (x: number) => Math.abs(x - Math.round(x));
+    let best = Infinity;
+    const lo = -0.12;
+    const hi = Math.min(0.45, quarter * 0.7);
+    for (let L = lo; L <= hi; L += 0.004) {
+      let cost = 0;
+      for (const n of onsets) {
+        const x = (n.start - firstBeat - L) / sixteenth;
+        const w = 0.3 + n.velocity / 127;
+        cost += w * (dist(x) ** 2 + 0.5 * dist(x / 2) ** 2 + 0.25 * dist(x / 4) ** 2);
+      }
+      cost += 0.01 * onsets.length * ((L - guess) / quarter) ** 2; // mild pull toward the guess
+      if (cost < best) {
+        best = cost;
+        latency = L;
+      }
+    }
+  }
+  const beats: number[] = [];
+  const t0 = firstBeat + latency;
+  for (let k = -8; t0 + k * quarter < duration + 2 * quarter; k++) beats.push(t0 + k * quarter);
+  return { beats, latency };
+}
+
+/** Drop "notes" that are really metronome clicks: very high and right on a click. */
+export function withoutClicks(notes: RawNote[], clickTimes: number[]): RawNote[] {
+  return notes.filter((n) => n.pitch < 96 || !clickTimes.some((c) => Math.abs(n.start - c) < 0.05));
+}

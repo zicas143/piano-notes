@@ -30,6 +30,34 @@
       <p class="hint" data-i18n="micTip">نصيحة: حطّي الموبايل قريب من البيانو، والأوضة تكون هادية.</p>
     </section>
 
+    <section class="card" id="metro-card">
+      <div class="row">
+        <h2 data-i18n="metronome">🥁 المترونوم</h2>
+        <span class="spacer"></span>
+        <span class="beat-dots" id="beat-dots" dir="ltr"></span>
+      </div>
+      <div class="row metro-controls">
+        <button class="btn" id="metro-toggle" data-i18n="metroStart">▶️ شغّلي المترونوم</button>
+        <label><span data-i18n="tempo">السرعة</span>
+          <input type="number" id="metro-bpm" min="30" max="240" step="1" value="80" />
+        </label>
+        <label><span data-i18n="timeSig">الميزان</span>
+          <select id="metro-time" dir="ltr">
+            <option value="4/4">4/4</option>
+            <option value="3/4">3/4</option>
+            <option value="2/4">2/4</option>
+            <option value="6/8">6/8</option>
+            <option value="3/8">3/8</option>
+          </select>
+        </label>
+        <label><span data-i18n="volume">الصوت</span>
+          <input type="range" id="metro-vol" min="0" max="100" step="5" value="70" />
+        </label>
+      </div>
+      <label class="check"><input type="checkbox" id="metro-rec" checked /> <span data-i18n="metroWithRec"></span></label>
+      <p class="hint" data-i18n="metroHint"></p>
+    </section>
+
     <section class="card" id="settings-card" hidden>
       <div class="grid">
         <label class="wide"><span data-i18n="pieceName">اسم القطعة</span>
@@ -89,6 +117,7 @@
           <input type="range" id="speed" min="50" max="150" step="10" value="100" />
           <b id="speed-label" dir="ltr">100%</b>
         </label>
+        <label class="check"><input type="checkbox" id="play-click" /> <span data-i18n="playClick">🥁 مع المترونوم</span></label>
         <select id="hands">
           <option value="both" data-i18n="handsBoth">🙌 الإيدين</option>
           <option value="R" data-i18n="handsR">✋ اليمين بس</option>

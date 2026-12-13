@@ -16,7 +16,7 @@ let master: GainNode;
 const buffers = new Map<number, AudioBuffer>(); // midi -> sample
 let loading: Promise<void> | null = null;
 
-function audio(): AudioContext {
+export function audio(): AudioContext {
   if (!ctx) {
     // iPhone: play even when the ring/silent switch is on silent (Safari 17+)
     const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
@@ -28,6 +28,41 @@ function audio(): AudioContext {
     master.connect(ctx.destination);
   }
   return ctx;
+}
+
+/**
+ * iPhone audio session: 'playback' plays even on silent; 'play-and-record' is needed while the mic is open.
+ * Other browsers ignore this.
+ */
+export function setSessionType(type: 'playback' | 'play-and-record') {
+  const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+  if (session) session.type = type;
+}
+
+/**
+ * Metronome click: a short tone above 8 kHz. The transcription model only hears
+ * up to 8 kHz, so the click can be picked up by the mic without becoming a "note".
+ */
+export function click(when: number, accent: boolean, volume: number): () => void {
+  const ac = audio();
+  const osc = ac.createOscillator();
+  osc.frequency.value = accent ? 11000 : 13000;
+  const g = ac.createGain();
+  const peak = Math.max(0.0001, volume * (accent ? 1 : 0.75));
+  g.gain.setValueAtTime(0.0001, when);
+  g.gain.exponentialRampToValueAtTime(peak, when + 0.004);
+  g.gain.exponentialRampToValueAtTime(0.0001, when + 0.06);
+  osc.connect(g).connect(ac.destination);
+  osc.start(when);
+  osc.stop(when + 0.07);
+  return () => {
+    try {
+      osc.stop();
+    } catch {
+      /* not started or already stopped */
+    }
+    g.disconnect();
+  };
 }
 
 /** Must be called from a tap/click: browsers only allow sound after a user gesture. */
@@ -110,6 +145,8 @@ export interface PlayNote {
 
 export interface PlayOptions {
   secondsPerTick: number;
+  /** Click along: one click every `every` ticks; accent when (tick + offset) is a bar start. */
+  clicks?: { every: number; perBar: number; offset: number; volume: number };
   fromTick: number;
   /** Called on every animation frame with the notes sounding now and the current tick. */
   onFrame: (playing: Set<number>, tick: number) => void;
@@ -163,9 +200,22 @@ export class Playback {
     return this.opts.fromTick + (audio().currentTime - this.startTime) / this.opts.secondsPerTick;
   }
 
+  private nextClick = -1;
+
   private schedule() {
     const horizon = audio().currentTime + 0.3;
     const spt = this.opts.secondsPerTick;
+    const c = this.opts.clicks;
+    if (c) {
+      if (this.nextClick < 0) this.nextClick = Math.ceil((this.opts.fromTick + c.offset) / c.every) * c.every - c.offset;
+      for (;;) {
+        const when = this.startTime + (this.nextClick - this.opts.fromTick) * spt;
+        if (when > horizon || this.nextClick > this.endTick) break;
+        const beat = Math.round((this.nextClick + c.offset) / c.every);
+        this.stops.push(click(when, beat % c.perBar === 0, c.volume));
+        this.nextClick += c.every;
+      }
+    }
     while (this.next < this.notes.length) {
       const n = this.notes[this.next];
       const when = this.startTime + (n.start - this.opts.fromTick) * spt;

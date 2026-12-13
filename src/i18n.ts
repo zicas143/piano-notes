@@ -106,6 +106,27 @@ const STRINGS = {
     en: 'If a note is selected, playback starts from it.',
   },
   soundBy: { ar: 'صوت البيانو:', en: 'Piano sound:' },
+  metronome: { ar: '🥁 المترونوم', en: '🥁 Metronome' },
+  metroStart: { ar: '▶️ شغّلي المترونوم', en: '▶️ Start metronome' },
+  metroStop: { ar: '⏹️ وقّفي المترونوم', en: '⏹️ Stop metronome' },
+  volume: { ar: 'الصوت', en: 'Volume' },
+  metroWithRec: {
+    ar: 'استخدميه وانتي بتسجّلي (بيعدّ مازورة قبل البداية، والإيقاع بيطلع أدق)',
+    en: 'Use it while recording (counts in one bar first, and the rhythm comes out more exact)',
+  },
+  metroHint: {
+    ar: 'صوت التكّة رفيع جداً عن قصد: كده البرنامج ميفتكروش نوتة بيانو.',
+    en: "The click is very high on purpose, so the app won't mistake it for a piano note.",
+  },
+  playClick: { ar: '🥁 مع المترونوم', en: '🥁 With metronome' },
+  getReady: { ar: 'استعدي… {n}', en: 'Get ready… {n}' },
+  stLive: {
+    ar: 'بيسجّل وبيكتب وانتي بتعزفي… النوت بتظهر متأخرة كام ثانية. لما تخلّصي دوسي "وقّفي".',
+    en: 'Recording and writing as you play… notes appear a few seconds late. Press "Stop" when you finish.',
+  },
+  stPreparing: { ar: 'بيجهّز المايك والموديل…', en: 'Getting the microphone and model ready…' },
+  stFinal: { ar: 'بيكتب النسخة النهائية بأعلى دقة… {pct}%', en: 'Writing the final, most accurate version… {pct}%' },
+  liveTitle: { ar: 'تسجيل لايف', en: 'Live recording' },
 } satisfies Record<string, Record<Lang, string>>;
 
 export type Key = keyof typeof STRINGS;
