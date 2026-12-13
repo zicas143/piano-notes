@@ -1,0 +1,20 @@
+{
+  "name": "piano-notes",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@magenta/music": "^1.23.1",
+    "jspdf": "^4.2.1",
+    "vexflow": "^4.2.5"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

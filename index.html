@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#4c6ef5" />
+  <title>نوتة البيانو</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎹</text></svg>" />
+</head>
+<body>
+  <header>
+    <h1>🎹 نوتة البيانو</h1>
+    <p class="sub">سجّلي عزفك، والبرنامج يكتبهولك نوتة</p>
+  </header>
+
+  <main>
+    <section class="card" id="input-card">
+      <div class="row big-buttons">
+        <label class="btn primary">
+          📂 اختاري تسجيل
+          <input type="file" id="file" accept="audio/*,video/*" hidden />
+        </label>
+        <button class="btn" id="record">🎙️ سجّلي دلوقتي</button>
+      </div>
+      <div id="status" class="status" hidden>
+        <div class="status-text" id="status-text"></div>
+        <div class="progress" id="progress"><div id="progress-bar"></div></div>
+      </div>
+      <p class="hint">نصيحة: حطّي الموبايل قريب من البيانو، والأوضة تكون هادية.</p>
+    </section>
+
+    <section class="card" id="settings-card" hidden>
+      <div class="grid">
+        <label class="wide">اسم القطعة
+          <input type="text" id="title" placeholder="مثلاً: Für Elise" />
+        </label>
+        <label class="wide">السرعة (نوار في الدقيقة)
+          <span class="row">
+            <input type="number" id="bpm" min="30" max="240" step="1" />
+            <button class="btn small" id="bpm-guess" title="البرنامج يخمّن السرعة">✨ اقترح</button>
+          </span>
+        </label>
+        <label>الميزان
+          <select id="time">
+            <option value="4/4">4/4</option>
+            <option value="3/4">3/4</option>
+            <option value="2/4">2/4</option>
+            <option value="6/8">6/8</option>
+            <option value="3/8">3/8</option>
+          </select>
+        </label>
+        <label>المقام
+          <select id="key">
+            <option value="0">دو ماجير (C)</option>
+            <option value="1">صول ماجير (G) ♯</option>
+            <option value="2">ري ماجير (D) ♯♯</option>
+            <option value="3">لا ماجير (A) ♯♯♯</option>
+            <option value="4">مي ماجير (E) ♯×4</option>
+            <option value="5">سي ماجير (B) ♯×5</option>
+            <option value="6">فا♯ ماجير (F#) ♯×6</option>
+            <option value="-1">فا ماجير (F) ♭</option>
+            <option value="-2">سي♭ ماجير (Bb) ♭♭</option>
+            <option value="-3">مي♭ ماجير (Eb) ♭♭♭</option>
+            <option value="-4">لا♭ ماجير (Ab) ♭×4</option>
+            <option value="-5">ري♭ ماجير (Db) ♭×5</option>
+            <option value="-6">صول♭ ماجير (Gb) ♭×6</option>
+          </select>
+        </label>
+        <label class="wide">نقطة الفصل بين الإيدين: <b id="split-label"></b>
+          <input type="range" id="split" min="36" max="84" step="1" />
+        </label>
+      </div>
+      <details>
+        <summary>إعدادات متقدمة</summary>
+        <div class="grid">
+          <label>أصغر نوتة
+            <select id="grid">
+              <option value="1">دوبل كروش (1/16)</option>
+              <option value="2">كروش (1/8)</option>
+            </select>
+          </label>
+          <label>إزاحة البداية (بالـ 1/16)
+            <input type="number" id="shift" min="0" max="15" step="1" />
+          </label>
+        </div>
+        <p class="hint">لو القطعة بتبدأ قبل أول مازورة كاملة، زوّدي الإزاحة لحد ما الموازير تظبط.</p>
+      </details>
+    </section>
+
+    <section class="card score-card" id="score-card" hidden>
+      <div class="row toolbar-top">
+        <button class="btn small" id="undo" title="Ctrl+Z">↩️ تراجع</button>
+        <button class="btn small" id="redo" title="Ctrl+Y">↪️ إعادة</button>
+        <span class="spacer"></span>
+        <button class="btn small" id="export-pdf">📄 PDF</button>
+        <button class="btn small" id="export-xml">🎼 MusicXML</button>
+      </div>
+      <p class="hint">دوسي على أي نوتة عشان تعدّليها.</p>
+      <div id="score" dir="ltr"></div>
+      <div class="row">
+        <button class="btn small danger" id="clear">🗑️ ابدأي من جديد</button>
+      </div>
+    </section>
+  </main>
+
+  <div id="editor" class="editor" hidden>
+    <div class="editor-head">
+      <b id="sel-name"></b>
+      <button class="btn tiny" id="ed-close" aria-label="إغلاق">✕</button>
+    </div>
+    <div class="editor-buttons" dir="ltr">
+      <button class="btn" data-act="prev" title="النوتة اللي قبلها (Tab مع Shift)">⏮</button>
+      <button class="btn" data-act="up" title="أعلى نص تون (↑)">▲</button>
+      <button class="btn" data-act="down" title="أوطى نص تون (↓)">▼</button>
+      <button class="btn" data-act="oct-up" title="أوكتاف أعلى (Shift+↑)">8va▲</button>
+      <button class="btn" data-act="oct-down" title="أوكتاف أوطى (Shift+↓)">8vb▼</button>
+      <button class="btn" data-act="next" title="النوتة اللي بعدها (Tab)">⏭</button>
+      <button class="btn" data-act="left" title="بدري شوية (Shift+←)">◀ بدري</button>
+      <button class="btn" data-act="right" title="متأخر شوية (Shift+→)">متأخر ▶</button>
+      <button class="btn" data-act="shorter" title="أقصر (-)">أقصر</button>
+      <button class="btn" data-act="longer" title="أطول (+)">أطول</button>
+      <button class="btn" data-act="hand" title="انقليها للإيد التانية (H)">✋ الإيد التانية</button>
+      <button class="btn" data-act="add-after" title="زوّدي نوتة بعدها (N)">➕ بعدها</button>
+      <button class="btn" data-act="add-chord" title="زوّدي نوتة فوقها في نفس الوقت (C)">➕ فوقها</button>
+      <button class="btn danger" data-act="delete" title="امسحي (Delete)">🗑️ امسحي</button>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
