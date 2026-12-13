@@ -16,7 +16,8 @@
 * { box-sizing: border-box; }
 body { margin: 0; padding-bottom: 240px; }
 
-header { text-align: center; padding: 20px 12px 4px; }
+header { text-align: center; padding: 20px 12px 4px; position: relative; }
+.lang-switch { position: absolute; top: 12px; inset-inline-end: 12px; }
 h1 { margin: 0; font-size: 1.7rem; }
 .sub { margin: 4px 0 0; color: var(--muted); }
 
@@ -101,6 +102,7 @@ details .grid { margin-top: 10px; }
 
 @media (max-width: 520px) {
   h1 { font-size: 1.4rem; }
+  header { padding-top: 48px; }
   .editor-buttons { grid-template-columns: repeat(4, 1fr); }
   .editor-buttons .btn { font-size: .85rem; padding: 9px 2px; }
 }

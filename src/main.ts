@@ -1,11 +1,12 @@
 import './style.css';
 import {
   buildMeasures, DEFAULT_SETTINGS, DURATIONS, handOf, measureTicks, pitchName, quantize,
-  type Note, type RawNote, type Settings,
+  KEY_NAMES, type Note, type RawNote, type Settings,
 } from './score';
 import { layoutSystems, renderSystems, type HitTarget } from './render';
 import { estimateBpm } from './tempo';
 import { toMusicXml } from './musicxml';
+import { applyStatic, keyLabel, lang, setLang, t } from './i18n';
 
 // ---------------------------------------------------------------- state
 
@@ -27,11 +28,15 @@ const scoreEl = $('score');
 
 // ---------------------------------------------------------------- status
 
-function setStatus(text: string | null, progress?: number, error = false) {
+let statusArgs: Parameters<typeof setStatus> = [null];
+
+/** Show a status line. Text is a function so it can be redrawn in another language. */
+function setStatus(text: (() => string) | null, progress?: number, error = false) {
+  statusArgs = [text, progress, error];
   const box = $('status');
   box.hidden = text === null;
   box.classList.toggle('error', error);
-  $('status-text').textContent = text ?? '';
+  $('status-text').textContent = text ? text() : '';
   $('progress').hidden = progress === undefined;
   if (progress !== undefined) $('progress-bar').style.width = `${Math.round(progress * 100)}%`;
 }
@@ -96,7 +101,7 @@ function syncSettingsForm() {
 
 function updateSplitLabel() {
   const p = Number($<HTMLInputElement>('split').value);
-  $('split-label').textContent = `${pitchName(p)}${p === 60 ? ' (دو الوسطى)' : ''}`;
+  $('split-label').textContent = `${pitchName(p)}${p === 60 ? t('middleC') : ''}`;
 }
 
 // ---------------------------------------------------------------- transcription
@@ -105,12 +110,12 @@ async function handleAudio(file: Blob, name: string) {
   const btns = [$<HTMLButtonElement>('record'), $<HTMLInputElement>('file')];
   btns.forEach((b) => (b.disabled = true));
   try {
-    setStatus('بيجهّز الموديل… (أول مرة بس بياخد شوية وقت عشان بيحمّل ~30 ميجا)', 0);
+    setStatus(() => t('stLoadingModel'), 0);
     const tr = await import('./transcribe');
     await tr.loadModel();
-    setStatus('بيقرا التسجيل…', 0);
+    setStatus(() => t('stReading'), 0);
     const audio = await tr.decodeAudio(file);
-    if (audio.duration > 600 && !confirm('التسجيل أطول من 10 دقايق، وده هياخد وقت طويل. نكمّل؟')) {
+    if (audio.duration > 600 && !confirm(t('tooLong'))) {
       setStatus(null);
       return;
     }
@@ -118,10 +123,10 @@ async function handleAudio(file: Blob, name: string) {
     const raw = await tr.transcribe(audio, (f) => {
       const secs = (performance.now() - t0) / 1000;
       const left = f > 0.05 ? Math.round((secs / f) * (1 - f)) : null;
-      setStatus(`بيسمع ويكتب النوت… ${Math.round(f * 100)}%${left !== null ? ` (فاضل حوالي ${left} ثانية)` : ''}`, f);
+      setStatus(() => t('stListening', { pct: Math.round(f * 100) }) + (left !== null ? t('stTimeLeft', { secs: left }) : ''), f);
     });
     if (raw.length === 0) {
-      setStatus('مسمعتش أي نوت في التسجيل ده. جرّبي تسجيل أوضح أو أقرب للبيانو.', undefined, true);
+      setStatus(() => t('stNoNotes'), undefined, true);
       return;
     }
     const prev = project?.settings ?? DEFAULT_SETTINGS;
@@ -137,13 +142,13 @@ async function handleAudio(file: Blob, name: string) {
     selected = null;
     undoStack = [];
     redoStack = [];
-    setStatus(`تمام! لقيت ${raw.length} نوتة. السرعة المقترحة ${settings.bpm}.`);
+    setStatus(() => t('stDone', { count: raw.length, bpm: settings.bpm }));
     syncSettingsForm();
     render();
     $('score-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (err) {
     console.error(err);
-    setStatus(`حصلت مشكلة: ${(err as Error).message || err}. جرّبي ملف تاني (mp3 أو wav أو m4a).`, undefined, true);
+    setStatus(() => t('stError', { msg: (err as Error).message || String(err) }), undefined, true);
   } finally {
     btns.forEach((b) => (b.disabled = false));
   }
@@ -176,24 +181,24 @@ $('record').addEventListener('click', async () => {
       stream.getTracks().forEach((t) => t.stop());
       clearInterval(recTimer);
       btn.classList.remove('recording');
-      btn.textContent = '🎙️ سجّلي دلوقتي';
+      btn.textContent = t('record');
       const blob = new Blob(chunks, { type: recorder?.mimeType || 'audio/webm' });
       recorder = null;
-      void handleAudio(blob, 'تسجيل');
+      void handleAudio(blob, t('recordingName'));
     };
     recorder.start();
     const started = Date.now();
     btn.classList.add('recording');
     const tick = () => {
       const s = Math.floor((Date.now() - started) / 1000);
-      btn.textContent = `⏹️ وقّفي التسجيل (${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')})`;
+      btn.textContent = t('stopRecording', { time: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` });
     };
     tick();
     recTimer = window.setInterval(tick, 500);
-    setStatus('بيسجّل… اعزفي، ولما تخلّصي دوسي "وقّفي".');
+    setStatus(() => t('stRecording'));
   } catch (err) {
     recorder = null;
-    setStatus('مقدرتش أفتح المايك. اتأكدي إنك سمحتي للموقع يستخدمه.', undefined, true);
+    setStatus(() => t('stMicError'), undefined, true);
     console.error(err);
   }
 });
@@ -206,7 +211,7 @@ function onSetting(id: string, ev: string, apply: (s: Settings, v: string) => bo
     if (!project) return;
     const old = { ...project.settings };
     if (!apply(project.settings, (e.target as HTMLInputElement).value)) return render();
-    if (undoStack.length && !confirm('تغيير السرعة أو أصغر نوتة هيرجّع النوت زي ما اتسمعت، والتعديلات اللي عملتيها هتضيع. نكمّل؟')) {
+    if (undoStack.length && !confirm(t('confirmRequantize'))) {
       project.settings = old;
       syncSettingsForm();
       return;
@@ -253,7 +258,7 @@ $('bpm-guess').addEventListener('click', () => {
 });
 
 $('clear').addEventListener('click', () => {
-  if (!confirm('هتمسحي النوتة دي وتبدأي من جديد؟')) return;
+  if (!confirm(t('confirmClear'))) return;
   project = null;
   selected = null;
   undoStack = [];
@@ -301,7 +306,7 @@ function updateEditor() {
   const n = sel();
   $('editor').hidden = !n;
   if (!n || !project) return;
-  const hand = handOf(n, project.settings.split) === 'R' ? 'إيد يمين' : 'إيد شمال';
+  const hand = t(handOf(n, project.settings.split) === 'R' ? 'rightHand' : 'leftHand');
   $('sel-name').textContent = `${pitchName(n.pitch)} · ${hand}`;
 }
 
@@ -443,7 +448,7 @@ $('export-pdf').addEventListener('click', async () => {
     await exportPdf(buildMeasures(project.notes, project.settings), project.settings);
   } catch (err) {
     console.error(err);
-    alert('مقدرتش أعمل الـ PDF، جرّبي تاني.');
+    alert(t('pdfError'));
   } finally {
     btn.disabled = false;
     btn.textContent = '📄 PDF';
@@ -468,7 +473,27 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   void navigator.serviceWorker.register('./sw.js');
 }
 
+function fillKeyMenu() {
+  const sel = $<HTMLSelectElement>('key');
+  const order = [0, 1, 2, 3, 4, 5, 6, -1, -2, -3, -4, -5, -6];
+  sel.innerHTML = order.map((k) => `<option value="${k}">${keyLabel(k, KEY_NAMES[k])}</option>`).join('');
+}
+
+/** Redraw every piece of text in the current language. */
+function applyLanguage() {
+  applyStatic();
+  fillKeyMenu();
+  if (!recorder) $('record').textContent = t('record');
+  setStatus(...statusArgs);
+  syncSettingsForm();
+  render();
+}
+
+$('lang').addEventListener('click', () => {
+  setLang(lang === 'ar' ? 'en' : 'ar');
+  applyLanguage();
+});
+
 load();
-syncSettingsForm();
-render();
+applyLanguage();
 lastWidth = scoreEl.clientWidth;
