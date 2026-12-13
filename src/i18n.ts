@@ -92,6 +92,20 @@ const STRINGS = {
   },
   confirmClear: { ar: 'هتمسحي النوتة دي وتبدأي من جديد؟', en: 'Delete this sheet music and start over?' },
   pdfError: { ar: 'مقدرتش أعمل الـ PDF، جرّبي تاني.', en: "Couldn't make the PDF. Please try again." },
+  play: { ar: '▶️ تشغيل', en: '▶️ Play' },
+  pause: { ar: '⏸️ وقفة', en: '⏸️ Pause' },
+  stopTitle: { ar: 'وقّفي وارجعي للأول', en: 'Stop and go back to the start' },
+  loadingSound: { ar: '⏳ بيحمّل الصوت… {pct}%', en: '⏳ Loading sound… {pct}%' },
+  soundError: { ar: 'مقدرتش أحمّل صوت البيانو. اتأكدي من النت وجرّبي تاني.', en: "Couldn't load the piano sound. Check the internet and try again." },
+  speed: { ar: 'السرعة', en: 'Speed' },
+  handsBoth: { ar: '🙌 الإيدين', en: '🙌 Both hands' },
+  handsR: { ar: '✋ اليمين بس', en: '✋ Right hand only' },
+  handsL: { ar: '🤚 الشمال بس', en: '🤚 Left hand only' },
+  playHint: {
+    ar: 'لو اخترتي نوتة، التشغيل هيبدأ منها.',
+    en: 'If a note is selected, playback starts from it.',
+  },
+  soundBy: { ar: 'صوت البيانو:', en: 'Piano sound:' },
 } satisfies Record<string, Record<Lang, string>>;
 
 export type Key = keyof typeof STRINGS;

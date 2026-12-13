@@ -83,6 +83,16 @@ details .grid { margin-top: 10px; }
 .score-card .hint { padding: 0 6px; }
 #score { margin-top: 8px; overflow-x: auto; cursor: pointer; }
 #score svg { display: block; }
+#score g.playing path { fill: var(--primary) !important; stroke: var(--primary) !important; }
+
+.player { padding: 8px 6px 0; }
+.player .speed { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .92rem; }
+.player .speed input { width: 110px; }
+.player .speed b { color: var(--text); min-width: 3.2em; }
+#play { min-width: 110px; }
+
+footer { text-align: center; color: var(--muted); font-size: .8rem; padding: 8px 12px 0; }
+footer a { color: inherit; }
 
 .editor {
   position: fixed;

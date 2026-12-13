@@ -212,6 +212,17 @@ function handEvents(notes: Note[], total: number): Event[] {
   return events;
 }
 
+/** The notes with the lengths the score shows, so what is written is what plays. */
+export function writtenNotes(notes: Note[], split: number): Note[] {
+  const out: Note[] = [];
+  for (const hand of ['R', 'L'] as Hand[]) {
+    const mine = notes.filter((n) => handOf(n, split) === hand);
+    const last = mine.reduce((m, n) => Math.max(m, n.start + n.dur), 0);
+    for (const ev of handEvents(mine, last)) for (const n of ev.notes) out.push({ ...n, dur: ev.end - ev.start });
+  }
+  return out;
+}
+
 function spellKey(n: Note, key: number, shown: Map<string, number>, tied: boolean): KeyInfo {
   const sp = spell(n.pitch, key);
   const slot = `${sp.step}${sp.octave}`;

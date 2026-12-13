@@ -82,13 +82,33 @@
         <button class="btn small" id="export-pdf">📄 PDF</button>
         <button class="btn small" id="export-xml">🎼 MusicXML</button>
       </div>
-      <p class="hint" data-i18n="tapHint">دوسي على أي نوتة عشان تعدّليها.</p>
+      <div class="row player">
+        <button class="btn primary small" id="play" data-i18n="play">▶️ تشغيل</button>
+        <button class="btn small" id="stop" data-i18n-title="stopTitle" disabled>⏹️</button>
+        <label class="speed"><span data-i18n="speed">السرعة</span>
+          <input type="range" id="speed" min="50" max="150" step="10" value="100" />
+          <b id="speed-label" dir="ltr">100%</b>
+        </label>
+        <select id="hands">
+          <option value="both" data-i18n="handsBoth">🙌 الإيدين</option>
+          <option value="R" data-i18n="handsR">✋ اليمين بس</option>
+          <option value="L" data-i18n="handsL">🤚 الشمال بس</option>
+        </select>
+      </div>
+      <p class="hint"><span data-i18n="tapHint">دوسي على أي نوتة عشان تعدّليها.</span> <span data-i18n="playHint"></span></p>
       <div id="score" dir="ltr"></div>
       <div class="row">
         <button class="btn small danger" id="clear" data-i18n="startOver">🗑️ ابدأي من جديد</button>
       </div>
     </section>
   </main>
+
+  <footer>
+    <span data-i18n="soundBy">صوت البيانو:</span>
+    <a href="https://archive.org/details/SalamanderGrandPianoV3" target="_blank" rel="noopener">Salamander Grand Piano</a>
+    · Alexander Holm ·
+    <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>
+  </footer>
 
   <div id="editor" class="editor" hidden>
     <div class="editor-head">

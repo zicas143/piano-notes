@@ -1,9 +1,10 @@
 import './style.css';
 import {
   buildMeasures, DEFAULT_SETTINGS, DURATIONS, handOf, measureTicks, pitchName, quantize,
-  KEY_NAMES, type Note, type RawNote, type Settings,
+  KEY_NAMES, writtenNotes, type Note, type RawNote, type Settings,
 } from './score';
 import { layoutSystems, renderSystems, type HitTarget } from './render';
+import { loadSamples, Playback, preview, samplesReady, unlock } from './player';
 import { estimateBpm } from './tempo';
 import { toMusicXml } from './musicxml';
 import { applyStatic, keyLabel, lang, setLang, t } from './i18n';
@@ -22,6 +23,7 @@ let selected: number | null = null;
 let undoStack: Note[][] = [];
 let redoStack: Note[][] = [];
 let hits: HitTarget[] = [];
+let heads = new Map<number, Element[]>();
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const scoreEl = $('score');
@@ -74,11 +76,12 @@ function render() {
   const s = project.settings;
   const measures = buildMeasures(project.notes, s);
   const width = Math.max(320, scoreEl.clientWidth);
-  hits = renderSystems(scoreEl, measures, s, layoutSystems(measures, s, width), {
+  ({ hits, heads } = renderSystems(scoreEl, measures, s, layoutSystems(measures, s, width), {
     width,
     selected,
     title: s.title,
-  });
+  }));
+  highlight(lit, false); // the drawing was replaced: light the playing notes again
   ($('undo') as HTMLButtonElement).disabled = undoStack.length === 0;
   ($('redo') as HTMLButtonElement).disabled = redoStack.length === 0;
   updateEditor();
@@ -138,6 +141,7 @@ async function handleAudio(file: Blob, name: string) {
       title: name.replace(/\.[^.]+$/, ''),
       bpm: estimateBpm(raw) ?? DEFAULT_SETTINGS.bpm,
     };
+    stopPlayback();
     project = { raw, settings, notes: quantize(raw, settings) };
     selected = null;
     undoStack = [];
@@ -209,6 +213,7 @@ $('record').addEventListener('click', async () => {
 function onSetting(id: string, ev: string, apply: (s: Settings, v: string) => boolean | void) {
   $(id).addEventListener(ev, (e) => {
     if (!project) return;
+    stopPlayback();
     const old = { ...project.settings };
     if (!apply(project.settings, (e.target as HTMLInputElement).value)) return render();
     if (undoStack.length && !confirm(t('confirmRequantize'))) {
@@ -259,6 +264,7 @@ $('bpm-guess').addEventListener('click', () => {
 
 $('clear').addEventListener('click', () => {
   if (!confirm(t('confirmClear'))) return;
+  stopPlayback();
   project = null;
   selected = null;
   undoStack = [];
@@ -272,6 +278,7 @@ $('clear').addEventListener('click', () => {
 
 function edit(fn: (notes: Note[]) => void) {
   if (!project) return;
+  stopPlayback();
   undoStack.push(structuredClone(project.notes));
   if (undoStack.length > 200) undoStack.shift();
   redoStack = [];
@@ -281,6 +288,7 @@ function edit(fn: (notes: Note[]) => void) {
 
 function undo() {
   if (!project || !undoStack.length) return;
+  stopPlayback();
   redoStack.push(project.notes);
   project.notes = undoStack.pop()!;
   if (!project.notes.some((n) => n.id === selected)) selected = null;
@@ -289,6 +297,7 @@ function undo() {
 
 function redo() {
   if (!project || !redoStack.length) return;
+  stopPlayback();
   undoStack.push(project.notes);
   project.notes = redoStack.pop()!;
   if (!project.notes.some((n) => n.id === selected)) selected = null;
@@ -312,7 +321,17 @@ function updateEditor() {
 
 function select(id: number | null) {
   selected = id;
+  if (!playback) resumeTick = null; // next Play starts from this note
   render();
+}
+
+/** Sound the selected note (after an edit or a tap). Loads the samples on first use. */
+function hearSelected() {
+  const n = sel();
+  if (!n) return;
+  unlock();
+  if (samplesReady()) preview(n.pitch);
+  else loadSamples().then(() => preview(n.pitch), () => {});
 }
 
 const actions: Record<string, () => void> = {
@@ -376,7 +395,11 @@ function step(dir: 1 | -1) {
 }
 
 document.querySelectorAll<HTMLButtonElement>('#editor [data-act]').forEach((b) =>
-  b.addEventListener('click', () => sel() && actions[b.dataset.act!]()),
+  b.addEventListener('click', () => {
+    if (!sel()) return;
+    actions[b.dataset.act!]();
+    if (AUDIBLE.has(b.dataset.act!)) hearSelected();
+  }),
 );
 $('ed-close').addEventListener('click', () => select(null));
 
@@ -396,6 +419,7 @@ scoreEl.addEventListener('click', (e) => {
     }
   }
   select(best?.id ?? null);
+  if (best) hearSelected();
 });
 
 document.addEventListener('keydown', (e) => {
@@ -404,6 +428,11 @@ document.addEventListener('keydown', (e) => {
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+  if (e.key === ' ' && !mod && project) {
+    e.preventDefault();
+    void togglePlay();
+    return;
+  }
   if (!sel() || mod) return;
   const map: Record<string, string> = {
     ArrowUp: e.shiftKey ? 'oct-up' : 'up',
@@ -418,9 +447,133 @@ document.addEventListener('keydown', (e) => {
   if (!(e.key in map)) return;
   e.preventDefault();
   const act = map[e.key];
-  if (act) actions[act]();
-  else select(null);
+  if (act) {
+    actions[act]();
+    if (AUDIBLE.has(act)) hearSelected();
+  } else select(null);
 });
+
+// ---------------------------------------------------------------- playback
+
+/** Editor actions after which the note is sounded. */
+const AUDIBLE = new Set(['up', 'down', 'oct-up', 'oct-down', 'add-after', 'add-chord', 'prev', 'next']);
+
+let playback: Playback | null = null;
+let resumeTick: number | null = null; // where a paused playback continues
+let lit = new Set<number>(); // notes lit up right now
+let loadingPct: number | null = null;
+
+function updatePlayButton() {
+  const btn = $<HTMLButtonElement>('play');
+  btn.textContent =
+    loadingPct !== null ? t('loadingSound', { pct: loadingPct }) : playback ? t('pause') : t('play');
+  btn.disabled = loadingPct !== null;
+  $<HTMLButtonElement>('stop').disabled = !playback && resumeTick === null;
+}
+
+/** Light up the notes in `ids`; optionally scroll the first one into view. */
+function highlight(ids: Set<number>, follow = true) {
+  scoreEl.querySelectorAll('g.playing').forEach((g) => g.classList.remove('playing'));
+  lit = ids;
+  let first: Element | null = null;
+  for (const id of ids) {
+    for (const el of heads.get(id) ?? []) {
+      el.classList.add('playing');
+      first ??= el;
+    }
+  }
+  if (follow && first) {
+    const r = first.getBoundingClientRect();
+    const editorH = $('editor').hidden ? 0 : $('editor').offsetHeight;
+    if (r.top < 60 || r.bottom > window.innerHeight - editorH - 40) {
+      first.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }
+}
+
+function startPlayback(fromTick: number) {
+  if (!project) return;
+  const s = project.settings;
+  const hands = $<HTMLSelectElement>('hands').value;
+  const speed = Number($<HTMLInputElement>('speed').value) / 100;
+  const notes = writtenNotes(project.notes, s.split).filter((n) => hands === 'both' || handOf(n, s.split) === hands);
+  let lastKey = '';
+  playback = new Playback(notes, {
+    secondsPerTick: 60 / s.bpm / 4 / speed,
+    fromTick,
+    onFrame: (ids) => {
+      const key = [...ids].join(',');
+      if (key !== lastKey) {
+        lastKey = key;
+        highlight(ids);
+      }
+    },
+    onEnd: () => {
+      playback = null;
+      resumeTick = null;
+      highlight(new Set(), false);
+      updatePlayButton();
+    },
+  });
+  playback.start();
+  updatePlayButton();
+}
+
+/** Stop and forget the position. */
+function stopPlayback() {
+  playback?.stop();
+  playback = null;
+  resumeTick = null;
+  highlight(new Set(), false);
+  updatePlayButton();
+}
+
+async function togglePlay() {
+  if (!project) return;
+  unlock();
+  if (playback) {
+    // pause: remember where we are
+    resumeTick = playback.currentTick();
+    playback.stop();
+    playback = null;
+    updatePlayButton();
+    return;
+  }
+  if (!samplesReady()) {
+    loadingPct = 0;
+    updatePlayButton();
+    try {
+      await loadSamples((f) => {
+        loadingPct = Math.round(f * 100);
+        updatePlayButton();
+      });
+    } catch (err) {
+      console.error(err);
+      alert(t('soundError'));
+      return;
+    } finally {
+      loadingPct = null;
+      updatePlayButton();
+    }
+  }
+  startPlayback(resumeTick ?? sel()?.start ?? 0);
+}
+
+/** Speed or hands changed while playing: carry on from the same spot with the new choice. */
+function restartIfPlaying() {
+  if (!playback) return;
+  const tick = playback.currentTick();
+  playback.stop();
+  startPlayback(tick);
+}
+
+$('play').addEventListener('click', () => void togglePlay());
+$('stop').addEventListener('click', stopPlayback);
+$('speed').addEventListener('input', () => {
+  $('speed-label').textContent = `${$<HTMLInputElement>('speed').value}%`;
+  restartIfPlaying();
+});
+$('hands').addEventListener('change', restartIfPlaying);
 
 // ---------------------------------------------------------------- export
 
@@ -481,6 +634,7 @@ function fillKeyMenu() {
 
 /** Redraw every piece of text in the current language. */
 function applyLanguage() {
+  updatePlayButton();
   applyStatic();
   fillKeyMenu();
   if (!recorder) $('record').textContent = t('record');

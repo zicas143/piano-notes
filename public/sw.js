@@ -1,11 +1,12 @@
-// Keeps the transcription model (~30 MB) on the device after the first download.
+// Keeps the transcription model (~30 MB) and piano samples on the device after the first download.
 const CACHE = 'magenta-model-v1';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET' || !e.request.url.includes('/magentadata/')) return;
+  const url = e.request.url;
+  if (e.request.method !== 'GET' || !(url.includes('/magentadata/') || url.includes('/samples/'))) return;
   e.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const hit = await cache.match(e.request);

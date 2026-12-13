@@ -74,6 +74,14 @@ function makeNote(it: Item, clef: 'treble' | 'bass', selected: number | null): S
   return note;
 }
 
+export interface RenderResult {
+  hits: HitTarget[];
+  /** Notehead SVG groups per note id (a tied note has several). */
+  heads: Map<number, Element[]>;
+}
+
+type WithHeads = { _noteHeads: { getSVGElement(): SVGElement | undefined }[] };
+
 export interface RenderOptions {
   width: number;
   selected: number | null;
@@ -91,7 +99,7 @@ export function renderSystems(
   s: Settings,
   systems: System[],
   opts: RenderOptions,
-): HitTarget[] {
+): RenderResult {
   el.innerHTML = '';
   const top = opts.title ? 70 : 10;
   const height = opts.height ?? top + systems.length * SYSTEM_HEIGHT;
@@ -99,6 +107,7 @@ export function renderSystems(
   renderer.resize(opts.width, height);
   const ctx = renderer.getContext();
   const hits: HitTarget[] = [];
+  const heads = new Map<number, Element[]>();
   const timeSig = `${s.beats}/${s.beatType}`;
   const keySig = KEY_NAMES[s.key];
 
@@ -201,7 +210,12 @@ export function renderSystems(
         if (it.tieStart) pending[hand] = [note, it.keys.length, sysIdx];
         const ys = note.getYs();
         const nx = note.getAbsoluteX() + 6;
-        it.keys.forEach((k, i) => hits.push({ x: nx, y: ys[i], id: k.id }));
+        const noteHeads = (note as unknown as WithHeads)._noteHeads;
+        it.keys.forEach((k, i) => {
+          hits.push({ x: nx, y: ys[i], id: k.id });
+          const el = noteHeads[i]?.getSVGElement();
+          if (el) heads.set(k.id, [...(heads.get(k.id) ?? []), el]);
+        });
       }
       x += w;
     }
@@ -216,5 +230,5 @@ export function renderSystems(
       }
     }
   });
-  return hits;
+  return { hits, heads };
 }
